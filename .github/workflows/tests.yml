@@ -1,0 +1,35 @@
+name: tests
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.9", "3.10", "3.11", "3.12"]
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Upgrade packaging tools
+        run: python -m pip install --upgrade pip setuptools wheel
+
+      - name: Install package
+        run: python -m pip install -e .
+
+      - name: Compile source
+        run: python -m py_compile convert_oysterx.py tests/test_oysterx_converter.py analysis/deep_tiles_analysis.py
+
+      - name: Run tests
+        run: python -m unittest tests/test_oysterx_converter.py -v
+
+      - name: Check CLI
+        run: oysterx-convert --help

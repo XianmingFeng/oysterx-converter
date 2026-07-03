@@ -1,0 +1,16 @@
+include README.md
+include README.zh-CN.md
+include LICENSE
+include pyproject.toml
+recursive-include docs *.md
+recursive-include tests *.py
+exclude OXDB_user
+exclude OXDB_world
+exclude memory
+exclude tiles
+recursive-exclude converted *
+recursive-exclude output *
+recursive-exclude exports *
+recursive-exclude analysis/tiles_streams *
+exclude analysis/tiles_decompressed.sqlite
+exclude analysis/*.json

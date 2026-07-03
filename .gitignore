@@ -1,0 +1,37 @@
+# macOS/editor noise
+.DS_Store
+*.swp
+*.swo
+
+# Python caches/build outputs
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.coverage
+htmlcov/
+build/
+dist/
+*.egg-info/
+.venv/
+venv/
+env/
+
+# OysterX private backup files
+OXDB_user
+OXDB_world
+memory
+tiles
+
+# Converter outputs
+converted/
+output/
+exports/
+
+# Internal agent planning notes
+docs/superpowers/
+
+# Generated reverse-engineering artifacts
+analysis/tiles_streams/
+analysis/tiles_decompressed.sqlite
+analysis/*.json
+analysis/*.md
