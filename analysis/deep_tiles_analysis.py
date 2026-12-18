@@ -8,6 +8,8 @@ import os
 import sqlite3
 import tempfile
 import zlib
+from contextlib import closing
+from pathlib import Path
 
 
 def stream_key_to_high16(key):
@@ -26,7 +28,7 @@ def morton_encode(x, y):
 
 
 def iter_tiles_streams(path):
-    data = open(path, "rb").read()
+    data = Path(path).read_bytes()
     offset = 0
     while offset + 10 <= len(data):
         if data[offset] != 1 or data[offset + 1] != 4:
@@ -76,16 +78,15 @@ def main():
     tile_lookup = {}
     for key, high16, decompressed in iter_tiles_streams("tiles"):
         streams += 1
-        with tempfile.NamedTemporaryFile(suffix=".sqlite") as tmp:
-            tmp.write(decompressed)
-            tmp.flush()
-            conn = sqlite3.connect(tmp.name)
-            for low16, tile_data, timestamp in conn.execute("SELECT TileIdx, TileData, Timestamp FROM OXDB_Tile"):
-                combined = (high16 << 16) | low16
-                records += 1
-                bits += count_bits(tile_data)
-                tile_lookup[combined] = tile_data
-            conn.close()
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "tiles.sqlite"
+            path.write_bytes(decompressed)
+            with closing(sqlite3.connect(path)) as conn:
+                for low16, tile_data, timestamp in conn.execute("SELECT TileIdx, TileData, Timestamp FROM OXDB_Tile"):
+                    combined = (high16 << 16) | low16
+                    records += 1
+                    bits += count_bits(tile_data)
+                    tile_lookup[combined] = tile_data
 
     user = sqlite3.connect("OXDB_user")
     checked = exact = near = 0

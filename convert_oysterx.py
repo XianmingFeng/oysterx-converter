@@ -14,6 +14,8 @@ import tempfile
 import zipfile
 import zlib
 from collections import OrderedDict
+from contextlib import closing, contextmanager
+from pathlib import Path
 from xml.dom import minidom
 from xml.sax.saxutils import escape, quoteattr
 import xml.etree.ElementTree as ET
@@ -1196,6 +1198,31 @@ def story_row_distance_meters(first, second):
     return 2.0 * 6371000.0 * math.asin(min(1.0, math.sqrt(hav)))
 
 
+@contextmanager
+def open_tile_rows(data):
+    query = "SELECT TileIdx, TileData, Timestamp FROM OXDB_Tile ORDER BY TileIdx"
+    if hasattr(sqlite3.Connection, "deserialize"):
+        with closing(sqlite3.connect(":memory:")) as conn:
+            conn.row_factory = sqlite3.Row
+            try:
+                conn.deserialize(data)
+                rows = conn.execute(query)
+            except sqlite3.OperationalError:
+                # WAL databases can deserialize but fail on the first read.
+                pass
+            else:
+                yield rows
+                return
+
+    # Close the writer before SQLite opens the file to avoid Windows sharing violations.
+    with tempfile.TemporaryDirectory() as directory:
+        path = Path(directory) / "tiles.sqlite"
+        path.write_bytes(data)
+        with closing(sqlite3.connect(path)) as conn:
+            conn.row_factory = sqlite3.Row
+            yield conn.execute(query)
+
+
 def write_visit_stream(stream, gpx_writer, xml_handle, fog_writer=None):
     stats = OrderedDict(
         [
@@ -1209,17 +1236,9 @@ def write_visit_stream(stream, gpx_writer, xml_handle, fog_writer=None):
             ("tile_lon_max", None),
         ]
     )
-    with tempfile.NamedTemporaryFile(suffix=".sqlite") as tmp:
-        tmp.write(stream["decompressed_bytes"])
-        tmp.flush()
-        conn = sqlite3.connect(tmp.name)
-        conn.row_factory = sqlite3.Row
-        try:
-            rows = conn.execute("SELECT TileIdx, TileData, Timestamp FROM OXDB_Tile ORDER BY TileIdx")
-            for row in rows:
-                write_visit_tile(stream, row, gpx_writer, xml_handle, stats, fog_writer)
-        finally:
-            conn.close()
+    with open_tile_rows(stream["decompressed_bytes"]) as rows:
+        for row in rows:
+            write_visit_tile(stream, row, gpx_writer, xml_handle, stats, fog_writer)
     return stats
 
 
@@ -1491,6 +1510,7 @@ def validate_outputs(summary):
         else None
     )
     checks["visit_grid_xml_parse_ok"] = visit_grid_xml_ok
+    checks["tile_stream_errors"] = summary.get("tile_stream_errors", 0)
     checks["gpx_track_point_count"] = len(trkpts)
     checks["gpx_waypoint_count"] = len(wpts)
     checks["visit_grid_waypoint_count"] = visit_grid_wpt_count
@@ -2047,6 +2067,13 @@ def main(argv=None):
         story_split_max_gap_seconds=args.story_split_max_gap_seconds,
         story_split_max_distance_meters=args.story_split_max_distance_meters,
     )
+    if summary.get("tile_stream_errors"):
+        print(
+            "Warning: failed to decode {} of {} tile streams. See {} for details.".format(
+                summary["tile_stream_errors"], summary["tile_streams"], summary["outputs"]["visit_grid_xml"]
+            ),
+            file=sys.stderr,
+        )
     print("GPX: {}".format(summary["outputs"]["gpx"]))
     if os.path.exists(summary["outputs"]["visit_grid_gpx"]):
         print("Visit grid GPX: {}".format(summary["outputs"]["visit_grid_gpx"]))

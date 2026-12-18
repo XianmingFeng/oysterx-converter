@@ -20,7 +20,19 @@ The project code was written with Codex.
 
 ## Install
 
-From a cloned repository:
+OysterX Converter supports Windows, macOS, and Linux with Python 3.9 or later. It uses only the Python standard library at runtime.
+
+On Windows, open PowerShell or Command Prompt in the cloned repository and run:
+
+```powershell
+py -3 convert_oysterx.py --source backup --output converted
+```
+
+If `py` is unavailable, use `python` in place of `py -3`. In the examples below, you can replace `oysterx-convert` with `py -3 convert_oysterx.py`. Join multiline commands into one line and omit the trailing backslashes.
+
+If an earlier Windows conversion found SQLite streams but reported zero tile records, update and convert the original backup again. The `--validate-only` option only checks existing output.
+
+On macOS or Linux, install from the cloned repository:
 
 ```bash
 python3 -m venv .venv
@@ -121,6 +133,10 @@ High-level summary:
 - `tiles` is a concatenation of zlib-compressed SQLite streams.
 - Nested `tiles` streams contain `OXDB_Tile(TileIdx, TileData, Timestamp)`.
 - `TileData` is a 512-byte 64x64 bitset inside a z16 Web Mercator tile.
+
+## Acknowledgments
+
+Thanks to **Lydy Azure** for identifying and reporting the Windows temporary file locking issue and proposing the fix. The converter now reads SQLite databases in memory when possible and closes temporary files before SQLite opens them when a disk fallback is needed.
 
 ## License
 

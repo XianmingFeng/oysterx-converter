@@ -20,7 +20,19 @@ OysterX Converter 是一个 Python 命令行工具，用于把 OysterX 地图记
 
 ## 安装
 
-从仓库目录安装：
+支持 Windows、macOS 和 Linux，需要 Python 3.9 或更高版本，无需安装第三方运行时依赖。
+
+在 Windows 上，可以在仓库目录打开 PowerShell 或命令提示符，直接运行：
+
+```powershell
+py -3 convert_oysterx.py --source backup --output converted
+```
+
+如果系统没有 `py` 命令，可将 `py -3` 换成 `python`。下文的 `oysterx-convert` 也可以替换为 `py -3 convert_oysterx.py`。复制多行命令时，请去掉行末的 `\` 并合并成一行。
+
+如果旧版在 Windows 上识别到了 SQLite 数据流，但报告中的 tile 记录数为 0，请更新后重新转换原始备份。`--validate-only` 只会校验已有输出。
+
+在 macOS 或 Linux 上，从仓库目录安装：
 
 ```bash
 python3 -m venv .venv
@@ -121,6 +133,10 @@ OysterX `tiles` 里的高密度数据保存的是访问过的网格，而不是�
 - `tiles` 是多个 zlib 压缩 SQLite 流的拼接文件。
 - 嵌套的 `tiles` 流中包含 `OXDB_Tile(TileIdx, TileData, Timestamp)`。
 - `TileData` 是 z16 Web Mercator tile 内部的 64x64 bitset，共 512 字节。
+
+## 致谢
+
+感谢 **Lydy Azure** 发现并报告 Windows 上的临时文件锁冲突，提出了优先在内存中读取 SQLite 数据库、必要时先关闭临时文件再交给 SQLite 打开的解决方法。
 
 ## 许可证
 

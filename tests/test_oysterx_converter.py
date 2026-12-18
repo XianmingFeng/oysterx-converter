@@ -1,11 +1,14 @@
-import os
+import io
 import json
+import os
 import sqlite3
 import tempfile
 import unittest
 import zipfile
 import zlib
 import xml.etree.ElementTree as ET
+from contextlib import closing, redirect_stderr, redirect_stdout
+from pathlib import Path
 
 import convert_oysterx
 
@@ -153,27 +156,28 @@ def create_tile_stream(high16, low16, bit_positions, timestamp):
     return create_tile_stream_rows(high16, [(low16, bit_positions, timestamp)])
 
 
-def create_tile_stream_rows(high16, rows):
-    with tempfile.NamedTemporaryFile(suffix=".sqlite") as tmp:
-        conn = sqlite3.connect(tmp.name)
-        conn.execute(
-            """
-            CREATE TABLE OXDB_Tile (
-                TileIdx INTEGER NOT NULL UNIQUE,
-                TileData BLOB,
-                Timestamp INTEGER
+def create_tile_stream_rows(high16, rows, *, wal=False):
+    with tempfile.TemporaryDirectory() as directory:
+        path = Path(directory) / "tiles.sqlite"
+        with closing(sqlite3.connect(path)) as conn:
+            if wal:
+                conn.execute("PRAGMA journal_mode=WAL")
+            conn.execute(
+                """
+                CREATE TABLE OXDB_Tile (
+                    TileIdx INTEGER NOT NULL UNIQUE,
+                    TileData BLOB,
+                    Timestamp INTEGER
+                )
+                """
             )
-            """
-        )
-        for low16, bit_positions, timestamp in rows:
-            data = bytearray(512)
-            for pos in bit_positions:
-                data[pos // 8] |= 1 << (pos % 8)
-            conn.execute("INSERT INTO OXDB_Tile VALUES (?, ?, ?)", (low16, bytes(data), timestamp))
-        conn.commit()
-        conn.close()
-        with open(tmp.name, "rb") as handle:
-            raw = handle.read()
+            for low16, bit_positions, timestamp in rows:
+                data = bytearray(512)
+                for pos in bit_positions:
+                    data[pos // 8] |= 1 << (pos % 8)
+                conn.execute("INSERT INTO OXDB_Tile VALUES (?, ?, ?)", (low16, bytes(data), timestamp))
+            conn.commit()
+        raw = path.read_bytes()
     compressed = zlib.compress(raw)
     return b"\x01\x04" + stream_key_for_high16(high16).encode("ascii") + len(compressed).to_bytes(4, "little") + compressed
 
@@ -319,6 +323,7 @@ class OysterXConverterTest(unittest.TestCase):
             summary = convert_oysterx.convert_workspace(root, out_dir)
 
             self.assertEqual(summary["tile_streams"], 1)
+            self.assertEqual(summary["tile_stream_errors"], 0)
             self.assertEqual(summary["tile_records"], 1)
             self.assertEqual(summary["tile_visit_cells"], 2)
             self.assertTrue(os.path.exists(os.path.join(out_dir, "oysterx_visit_grid.gpx")))
@@ -332,6 +337,35 @@ class OysterXConverterTest(unittest.TestCase):
 
             xml_root = ET.parse(os.path.join(out_dir, "oysterx_visit_grid.xml")).getroot()
             self.assertEqual(xml_root.attrib["visitCells"], "2")
+
+    def test_decodes_wal_and_regular_tile_streams_in_one_backup(self):
+        with tempfile.TemporaryDirectory() as root:
+            create_fixture_tiles_workspace(root)
+            with open(os.path.join(root, "tiles"), "ab") as handle:
+                handle.write(create_tile_stream_rows(1, [(2, [0, 63, 4095], 1700000600)], wal=True))
+
+            summary = convert_oysterx.convert_workspace(root, os.path.join(root, "converted"))
+
+            self.assertEqual(summary["tile_streams"], 2)
+            self.assertEqual(summary["tile_stream_errors"], 0)
+            self.assertEqual(summary["tile_records"], 2)
+            self.assertEqual(summary["tile_visit_cells"], 5)
+            self.assertEqual(summary["validation"]["visit_grid_waypoint_count"], 5)
+
+    def test_cli_reports_unreadable_tile_stream_and_exports_valid_stream(self):
+        with tempfile.TemporaryDirectory() as root:
+            create_fixture_tiles_workspace(root)
+            tiles = Path(root) / "tiles"
+            invalid = zlib.compress(b"SQLite format 3\x00" + bytes(100))
+            tiles.write_bytes(b"\x01\x04aaaa" + len(invalid).to_bytes(4, "little") + invalid + tiles.read_bytes())
+            output = Path(root) / "converted"
+            with redirect_stderr(io.StringIO()) as errors, redirect_stdout(io.StringIO()):
+                convert_oysterx.main(["--source", root, "--output", str(output)])
+
+            self.assertIn("failed to decode 1 of 2 tile streams", errors.getvalue())
+            summary = json.loads((output / "conversion_summary.json").read_text(encoding="utf-8"))
+            self.assertEqual(summary["validation"]["tile_stream_errors"], 1)
+            self.assertEqual(summary["tile_visit_cells"], 2)
 
     def test_validate_only_uses_existing_outputs_without_rewriting(self):
         with tempfile.TemporaryDirectory() as root:
